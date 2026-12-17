@@ -28,10 +28,10 @@ O servidor Go (`cmd/tg` + `internal/app`) já sobe, serve o PWA embutido
 | PWA | Arquivos embutidos (`/`, `/index.html`, `/qr.js`, `/sw.js`, manifest, `/e/<token>`, `/s/<token>`) | ✅ |
 | Planos | `/api/plans` CRUD, assinaturas por pessoa, trancar/retomar/cancelar, planos no motor de decisão (limite de dias na semana) | ✅ |
 | Financeiro | cobranças (gerar/pagar/cancelar), serviços avulsos, despesas, `/api/financeiro/aging`, `/fluxo`, `/eventos`, contatos, risco de evasão (`/api/retention/risks`) | ✅ |
-| Eventos/sorteios | `/api/eventos`, participantes, check-in, `/api/sorteios`, rotas públicas | ⏳ |
+| Eventos/sorteios | `/api/eventos` CRUD + participantes (inscrição, import, check-in, promover, duplicar, recorrência, token), `/api/sorteios` + elegíveis + sortear (peso/estoque) + histórico + entrega + reset, rotas públicas por token, agendador de sorteios | ✅ |
 | Aulas | `/api/classes` CRUD, reserva do aluno, lista de espera, check-in, `/api/me/classes` | ✅ |
 | Ficha do aluno | `/api/persons/:id/historico` (ficha, timeline, resumo, pesos, cobranças, reservas) | ✅ |
-| Relatórios | `/api/relatorios/*` JSON/CSV/PDF, comprovantes (funções `relatorioFinanceiro`/`fluxoCaixa`/`aging` já portadas) | ⏳ |
+| Relatórios | `/api/relatorios/eventos`, `/financeiro`, `/geral` em JSON/CSV/PDF (gerador PDF mínimo embutido), exports de evento e resultado de sorteio em CSV/PDF | ✅ |
 | Importação | `/api/persons/import`, `/api/imports` | ⏳ |
 | Facial | `/api/facial/users`, `/api/facial/unknown` | ⏳ |
 | Descoberta | `/api/devices/discover` | ⏳ |
@@ -99,9 +99,8 @@ entre reinícios).
 
 ## Próximos passos para completar a paridade
 
-1. Portar módulos de domínio restantes: `social.js` (eventos/sorteios +
-   rotas públicas), `report/relatorios` (JSON/CSV/PDF), `imports`, `discovery.js`,
-   `retention.js` (limpeza automática) e facial.
+1. Portar módulos de domínio restantes: `imports` (pessoas em lote), `facial`,
+   `discovery.js` e `retention.js` (limpeza automática LGPD).
 2. Portar as rotas correspondentes em `internal/app` (mesmos handlers/validações).
 3. Criar suíte de contrato black-box (mesmas requisições contra Node e Go) e
    rodar nas duas implementações até 100% das rotas.

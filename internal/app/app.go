@@ -25,28 +25,30 @@ type rateEntry struct {
 }
 
 type App struct {
-	mu            sync.Mutex
-	cfg           Config
-	st            *State
-	events        []Obj
-	db            *sql.DB
-	seq           int64
-	startedAt     time.Time
-	loginAttempts map[string]*rateEntry
-	limits        map[string]*rateEntry
-	stopCh        chan struct{}
-	edgeOnline    bool // cache informativo (não usado para decisão)
+	mu             sync.Mutex
+	cfg            Config
+	st             *State
+	events         []Obj
+	db             *sql.DB
+	seq            int64
+	startedAt      time.Time
+	loginAttempts  map[string]*rateEntry
+	publicAttempts map[string]*rateEntry
+	limits         map[string]*rateEntry
+	stopCh         chan struct{}
+	edgeOnline     bool // cache informativo (não usado para decisão)
 }
 
 // New abre o banco, carrega o estado (ou migra JSON legado / cria seed) e
 // inicia os agendadores (notificações e backup automático).
 func New(cfg Config) (*App, error) {
 	a := &App{
-		cfg:           cfg,
-		startedAt:     time.Now(),
-		loginAttempts: map[string]*rateEntry{},
-		limits:        map[string]*rateEntry{},
-		stopCh:        make(chan struct{}),
+		cfg:            cfg,
+		startedAt:      time.Now(),
+		loginAttempts:  map[string]*rateEntry{},
+		publicAttempts: map[string]*rateEntry{},
+		limits:         map[string]*rateEntry{},
+		stopCh:         make(chan struct{}),
 	}
 	if err := a.openDB(); err != nil {
 		return nil, err
@@ -135,6 +137,24 @@ func (a *App) startSchedulers() {
 				case <-t.C:
 					a.mu.Lock()
 					a.evaluateNotifications(time.Now())
+					_ = a.saveState()
+					a.mu.Unlock()
+				}
+			}
+		}()
+	}
+	// Sorteios programados: avalia no boot e a cada RAFFLE_INTERVAL_MS.
+	if a.cfg.RaffleInterval > 0 {
+		go func() {
+			t := time.NewTicker(a.cfg.RaffleInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-a.stopCh:
+					return
+				case <-t.C:
+					a.mu.Lock()
+					a.sortearProgramados(time.Now())
 					_ = a.saveState()
 					a.mu.Unlock()
 				}

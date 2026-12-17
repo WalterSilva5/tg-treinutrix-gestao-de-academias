@@ -22,6 +22,12 @@ func (a *App) dispatch(w http.ResponseWriter, r *http.Request, u interface{}, us
 	if handled, err := a.handleClassRoutes(w, r, user, method, path); handled || err != nil {
 		return handled, err
 	}
+	if handled, err := a.handleSocialRoutes(w, r, user, method, path); handled || err != nil {
+		return handled, err
+	}
+	if handled, err := a.handleReportRoutes(w, r, user, method, path); handled || err != nil {
+		return handled, err
+	}
 	if handled, err := a.handleAccessRoutes(w, r, user, method, path); handled || err != nil {
 		return handled, err
 	}

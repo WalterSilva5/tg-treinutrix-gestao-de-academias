@@ -346,6 +346,13 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, assets fs.FS) {
 		}
 		return
 	}
+	// Inscrição pública por link/QR e tela pública do sorteio (sem login).
+	if handled, perr := a.handlePublicRoutes(w, r, method, path); handled || perr != nil {
+		if perr != nil {
+			a.fail(w, perr)
+		}
+		return
+	}
 
 	// ---- autenticação ----
 	var user *userCtx

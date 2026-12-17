@@ -573,3 +573,172 @@ func TestHistoricoDoAluno(t *testing.T) {
 		t.Fatal("timeline vazia")
 	}
 }
+
+// ---------- eventos / sorteios / relatórios ----------
+
+func TestEventoInscricaoPublicaECheckin(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	ev := call(t, srv.URL, "/api/eventos", "POST", Obj{
+		"nome": "Aulão", "inicio": "2027-01-15T19:00", "fim": "2027-01-15T21:00",
+		"capacidade": 1, "valor": 30, "permiteVisitantes": true,
+	}, admin)
+	if ev.Status != 201 || sget(ev.Body, "publicToken") == "" {
+		t.Fatalf("criar evento: %d %s", ev.Status, ev.Text)
+	}
+	tok := sget(ev.Body, "publicToken")
+	id := sget(ev.Body, "id")
+	pub := call(t, srv.URL, "/api/public/eventos/"+tok, "GET", nil, "")
+	if pub.Status != 200 || pub.Body["permiteVisitantes"] != true || pub.Body["inscricoesAbertas"] != true {
+		t.Fatalf("evento público: %d %s", pub.Status, pub.Text)
+	}
+	r1 := call(t, srv.URL, "/api/public/eventos/"+tok+"/participantes", "POST", Obj{"nome": "Externo 1", "contato": "1199"}, "")
+	if r1.Status != 201 || sget(r1.Body, "status") != "INSCRITO" {
+		t.Fatalf("inscrição pública 1: %d %s", r1.Status, r1.Text)
+	}
+	r2 := call(t, srv.URL, "/api/public/eventos/"+tok+"/participantes", "POST", Obj{"nome": "Externo 2", "contato": "1188"}, "")
+	if r2.Status != 201 || sget(r2.Body, "status") != "ESPERA" {
+		t.Fatalf("inscrição pública 2 (espera): %d %s", r2.Status, r2.Text)
+	}
+	det := call(t, srv.URL, "/api/eventos/"+id, "GET", nil, admin)
+	parts, _ := det.Body["participantes"].([]any)
+	if len(parts) != 2 {
+		t.Fatalf("detalhe evento deveria ter 2 participantes: %s", det.Text)
+	}
+	chk := call(t, srv.URL, "/api/eventos/"+id+"/checkin", "POST", Obj{"codigo": sget(r1.Body, "codigo")}, admin)
+	if chk.Status != 200 || sget(chk.Body, "status") != "PRESENTE" {
+		t.Fatalf("checkin: %d %s", chk.Status, chk.Text)
+	}
+	// Cancela o 1º e o 2º da espera deve ser promovido.
+	first := Obj(parts[0].(map[string]any))
+	firstID := sget(first, "id")
+	if sget(first, "nome") != "Externo 1" {
+		for _, it := range parts {
+			m := Obj(it.(map[string]any))
+			if sget(m, "nome") == "Externo 1" {
+				firstID = sget(m, "id")
+			}
+		}
+	}
+	patched := call(t, srv.URL, "/api/eventos/"+id+"/participantes/"+firstID, "PATCH", Obj{"status": "CANCELADO"}, admin)
+	if patched.Status != 200 {
+		t.Fatalf("cancelar participante: %d %s", patched.Status, patched.Text)
+	}
+	det2 := call(t, srv.URL, "/api/eventos/"+id, "GET", nil, admin)
+	parts2, _ := det2.Body["participantes"].([]any)
+	achou := false
+	for _, it := range parts2 {
+		m := Obj(it.(map[string]any))
+		if sget(m, "nome") == "Externo 2" && sget(m, "status") == "INSCRITO" {
+			achou = true
+		}
+	}
+	if !achou {
+		t.Fatalf("espera não promovida: %s", det2.Text)
+	}
+	// Exportação CSV/PDF do evento.
+	csv := call(t, srv.URL, "/api/eventos/"+id+"/export.csv", "GET", nil, admin)
+	if csv.Status != 200 || !containsStr(csv.Text, "Nome;Tipo") {
+		t.Fatalf("csv evento: %d %s", csv.Status, csv.Text)
+	}
+	pdf := call(t, srv.URL, "/api/eventos/"+id+"/export.pdf", "GET", nil, admin)
+	if pdf.Status != 200 || len(pdf.Text) < 4 || pdf.Text[:4] != "%PDF" {
+		t.Fatalf("pdf evento inválido: %d (%d bytes)", pdf.Status, len(pdf.Text))
+	}
+}
+
+func containsStr(s, sub string) bool {
+	return len(s) >= len(sub) && (len(sub) == 0 || indexStr(s, sub) >= 0)
+}
+
+func indexStr(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestSorteioElegiveisSortearExportReset(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	for i, mat := range []string{"S1", "S2", "S3"} {
+		p := call(t, srv.URL, "/api/persons", "POST", Obj{
+			"nome": "Aluno Sorteio " + mat, "matricula": mat, "tipo": "ALUNO", "validadeFim": "2027-12-31",
+		}, admin)
+		if p.Status != 201 {
+			t.Fatalf("pessoa %d: %s", i, p.Text)
+		}
+	}
+	semConf := call(t, srv.URL, "/api/sorteios", "POST", Obj{"nome": "Sem confirmação", "sorteioEm": "2027-01-01T12:00"}, admin)
+	if semConf.Status != 400 {
+		t.Fatalf("agendamento sem confirmação deveria 400: %d %s", semConf.Status, semConf.Text)
+	}
+	sor := call(t, srv.URL, "/api/sorteios", "POST", Obj{
+		"nome": "Sorteio Suplemento", "premio": "Whey", "publico": "ALUNOS", "entradasBase": 1,
+		"ganhadoresQtd": 1, "exigeEmDia": false,
+	}, admin)
+	if sor.Status != 201 {
+		t.Fatalf("criar sorteio: %d %s", sor.Status, sor.Text)
+	}
+	id := sget(sor.Body, "id")
+	lista := call(t, srv.URL, "/api/sorteios", "GET", nil, admin)
+	if lista.Status != 200 || len(lista.Arr) != 1 || lista.Arr[0]["elegiveisQtd"] != float64(3) {
+		t.Fatalf("sorteios: %s", lista.Text)
+	}
+	eleg := call(t, srv.URL, "/api/sorteios/"+id+"/elegiveis", "GET", nil, admin)
+	if eleg.Status != 200 {
+		t.Fatalf("elegiveis: %d %s", eleg.Status, eleg.Text)
+	}
+	out := call(t, srv.URL, "/api/sorteios/"+id+"/sortear", "POST", Obj{}, admin)
+	if out.Status != 200 || out.Body["vencedor"] == nil {
+		t.Fatalf("sortear: %d %s", out.Status, out.Text)
+	}
+	csv := call(t, srv.URL, "/api/sorteios/"+id+"/resultado.csv", "GET", nil, admin)
+	if csv.Status != 200 || !containsStr(csv.Text, "Ganhador") {
+		t.Fatalf("csv sorteio: %d %s", csv.Status, csv.Text)
+	}
+	pdf := call(t, srv.URL, "/api/sorteios/"+id+"/resultado.pdf", "GET", nil, admin)
+	if pdf.Status != 200 || pdf.Text[:4] != "%PDF" {
+		t.Fatalf("pdf sorteio inválido")
+	}
+	reset := call(t, srv.URL, "/api/sorteios/"+id+"/reset", "POST", Obj{}, admin)
+	if reset.Status != 200 || sget(reset.Body, "status") != "ATIVA" {
+		t.Fatalf("reset: %d %s", reset.Status, reset.Text)
+	}
+}
+
+func TestRelatoriosJSONCSVPDF(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	call(t, srv.URL, "/api/identification", "POST", Obj{"device_id": "dev_fit4_01", "person_id": "P001", "metodo": "CARTAO"}, admin)
+	geral := call(t, srv.URL, "/api/relatorios/geral", "GET", nil, admin)
+	if geral.Status != 200 {
+		t.Fatalf("geral: %d %s", geral.Status, geral.Text)
+	}
+	k := geral.Body["kpis"].(map[string]any)
+	if k["eventos"] == float64(0) {
+		t.Fatalf("geral deveria contar 1 evento: %s", geral.Text)
+	}
+	geralCSV := call(t, srv.URL, "/api/relatorios/geral.csv", "GET", nil, admin)
+	if geralCSV.Status != 200 || !containsStr(geralCSV.Text, "Resumo") {
+		t.Fatalf("geral csv: %d", geralCSV.Status)
+	}
+	geralPDF := call(t, srv.URL, "/api/relatorios/geral.pdf", "GET", nil, admin)
+	if geralPDF.Status != 200 || geralPDF.Text[:4] != "%PDF" {
+		t.Fatalf("geral pdf inválido")
+	}
+	fin := call(t, srv.URL, "/api/relatorios/financeiro", "GET", nil, admin)
+	if fin.Status != 200 || fin.Body["kpis"] == nil {
+		t.Fatalf("financeiro: %d %s", fin.Status, fin.Text)
+	}
+	finPDF := call(t, srv.URL, "/api/relatorios/financeiro.pdf", "GET", nil, admin)
+	if finPDF.Status != 200 || finPDF.Text[:4] != "%PDF" {
+		t.Fatalf("financeiro pdf inválido")
+	}
+	ev := call(t, srv.URL, "/api/relatorios/eventos", "GET", nil, admin)
+	if ev.Status != 200 || ev.Body["total"] == nil {
+		t.Fatalf("relatorio eventos: %d %s", ev.Status, ev.Text)
+	}
+}

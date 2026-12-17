@@ -40,6 +40,9 @@ type Config struct {
 	RetPhotoDays        int
 	RetUnknownDays      int
 	EdgeTimeoutMs       int
+	PublicMax           int
+	PublicWindow        time.Duration
+	RaffleInterval      time.Duration
 	Version             string
 	Commit              string
 }
@@ -130,6 +133,9 @@ func LoadConfig() Config {
 		RetPhotoDays:        envInt("RETENTION_PHOTO_DAYS", 0),
 		RetUnknownDays:      envInt("RETENTION_UNKNOWN_DAYS", 30),
 		EdgeTimeoutMs:       envInt("EDGE_TIMEOUT_MS", 1500),
+		PublicMax:           envInt("PUBLIC_MAX_HITS", 20),
+		PublicWindow:        time.Duration(envInt("PUBLIC_WINDOW_MS", 10*60*1000)) * time.Millisecond,
+		RaffleInterval:      time.Duration(envInt("RAFFLE_INTERVAL_MS", 60000)) * time.Millisecond,
 		Version:             envStr("APP_VERSION", "0.1.0"),
 		Commit:              os.Getenv("GIT_COMMIT"),
 	}
