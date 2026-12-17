@@ -400,3 +400,176 @@ func TestPersistenciaEntreReinicios(t *testing.T) {
 		t.Fatal("pessoa deveria persistir após reinício")
 	}
 }
+
+// ---------- planos / financeiro / aulas ----------
+
+func TestPlanosLimiteDiasNaSemana(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	plano := call(t, srv.URL, "/api/plans", "POST", Obj{
+		"nome": "3x Limite", "valor": 0, "categoria": "PRINCIPAL",
+		"diasPorSemana": 3, "diasSemana": 127, "duracaoMeses": 1,
+	}, admin)
+	if plano.Status != 201 {
+		t.Fatalf("criar plano: %d %s", plano.Status, plano.Text)
+	}
+	p := call(t, srv.URL, "/api/persons", "POST", Obj{"nome": "Limite", "matricula": "LM1", "tipo": "ALUNO"}, admin)
+	id := sget(p.Body, "id")
+	ass := call(t, srv.URL, "/api/persons/"+id+"/plano", "POST", Obj{"planoId": sget(plano.Body, "id"), "inicio": "2026-11-01"}, admin)
+	if ass.Status != 201 {
+		t.Fatalf("contratar plano: %d %s", ass.Status, ass.Text)
+	}
+	// Cria cobrança do mês.
+	charges := call(t, srv.URL, "/api/charges?personId="+id, "GET", nil, admin)
+	if charges.Status != 200 || len(charges.Arr) != 1 {
+		t.Fatalf("cobrança do mês: %d %s", charges.Status, charges.Text)
+	}
+	ident := func(dia string) resp {
+		return call(t, srv.URL, "/api/identification", "POST", Obj{
+			"device_id": "dev_fit4_01", "person_id": id, "metodo": "CARTAO", "timestamp": dia + "T10:00:00",
+		}, admin)
+	}
+	if r := ident("2026-11-16"); r.Body["allow"] != true {
+		t.Fatalf("16/11 deveria liberar: %s", r.Text)
+	}
+	if r := ident("2026-11-16"); r.Body["allow"] != true {
+		t.Fatalf("2ª entrada no mesmo dia deveria liberar: %s", r.Text)
+	}
+	if r := ident("2026-11-17"); r.Body["allow"] != true {
+		t.Fatalf("17/11 deveria liberar: %s", r.Text)
+	}
+	if r := ident("2026-11-18"); r.Body["allow"] != true {
+		t.Fatalf("18/11 deveria liberar: %s", r.Text)
+	}
+	if r := ident("2026-11-19"); r.Body["allow"] != false || r.Body["motivo"] != "LIMITE_DIAS_SEMANA" {
+		t.Fatalf("19/11 deveria negar por limite: %s", r.Text)
+	}
+}
+
+func TestFinanceiroDespesasECobrancas(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	plano := call(t, srv.URL, "/api/plans", "POST", Obj{"nome": "Mensal", "valor": 120, "diasPorSemana": 0, "diasSemana": 127, "duracaoMeses": 1}, admin)
+	p := call(t, srv.URL, "/api/persons", "POST", Obj{"nome": "Aluno Fin", "matricula": "FIN1", "tipo": "ALUNO"}, admin)
+	call(t, srv.URL, "/api/persons/"+sget(p.Body, "id")+"/plano", "POST", Obj{"planoId": sget(plano.Body, "id"), "inicio": "2026-11-01"}, admin)
+	charges := call(t, srv.URL, "/api/charges?personId="+sget(p.Body, "id"), "GET", nil, admin)
+	if len(charges.Arr) != 1 {
+		t.Fatalf("cobranças: %s", charges.Text)
+	}
+	cid := sget(charges.Arr[0], "id")
+	pay := call(t, srv.URL, "/api/charges/"+cid+"/pagar", "POST", Obj{"pagoEm": "2026-11-10T12:00:00", "forma": "PIX"}, admin)
+	if pay.Status != 200 || sget(pay.Body, "status") != "PAGO" {
+		t.Fatalf("pagar cobrança: %d %s", pay.Status, pay.Text)
+	}
+	desp := call(t, srv.URL, "/api/expenses", "POST", Obj{"descricao": "Luz", "valor": 50, "data": "2026-11-15", "categoria": "Fixas"}, admin)
+	if desp.Status != 201 {
+		t.Fatalf("despesa: %d %s", desp.Status, desp.Text)
+	}
+	fluxo := call(t, srv.URL, "/api/financeiro/fluxo?inicio=2026-11-01&fim=2026-11-30", "GET", nil, admin)
+	if fluxo.Status != 200 || fluxo.Body["totalReceitas"] != float64(120) || fluxo.Body["totalDespesas"] != float64(50) {
+		t.Fatalf("fluxo: %d %s", fluxo.Status, fluxo.Text)
+	}
+	if fluxo.Body["saldo"] != float64(70) {
+		t.Fatalf("saldo esperado 70: %s", fluxo.Text)
+	}
+	aging := call(t, srv.URL, "/api/financeiro/aging", "GET", nil, admin)
+	if aging.Status != 200 || aging.Body["totalAberto"] == nil {
+		t.Fatalf("aging: %d %s", aging.Status, aging.Text)
+	}
+	// Relatório financeiro (JSON) não está exposto direto; serviço cobre o cálculo.
+	a := loginAppForUnit(t)
+	_ = a
+}
+
+func loginAppForUnit(t *testing.T) *App {
+	t.Helper()
+	a, err := New(testConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a
+}
+
+func TestAulasReservaCheckinEspera(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	a1 := call(t, srv.URL, "/api/classes", "POST", Obj{
+		"nome": "Funcional", "professor": "Rafa", "sala": "Studio",
+		"inicio": "2027-01-10T19:00", "fim": "2027-01-10T20:00", "capacidade": 1,
+	}, admin)
+	if a1.Status != 201 || sget(a1.Body, "id") == "" {
+		t.Fatalf("criar aula: %d %s", a1.Status, a1.Text)
+	}
+	call(t, srv.URL, "/api/persons", "POST", Obj{
+		"nome": "Aluno Aula", "matricula": "AU1", "senha": "aluno123", "tipo": "ALUNO", "validadeFim": "2027-12-31",
+	}, admin)
+	lg := call(t, srv.URL, "/api/auth/login", "POST", Obj{"login": "AU1", "senha": "aluno123"}, "")
+	tok := sget(lg.Body, "token")
+	minhas := call(t, srv.URL, "/api/me/classes", "GET", nil, tok)
+	if minhas.Status != 200 || len(minhas.Arr) != 1 {
+		t.Fatalf("me/classes: %d %s", minhas.Status, minhas.Text)
+	}
+	res := call(t, srv.URL, "/api/me/classes/"+sget(a1.Body, "id")+"/inscrever", "POST", Obj{}, tok)
+	if res.Status != 201 || sget(res.Body, "status") != "RESERVADO" {
+		t.Fatalf("reservar: %d %s", res.Status, res.Text)
+	}
+	chk := call(t, srv.URL, "/api/classes/"+sget(a1.Body, "id")+"/checkin", "POST", Obj{"codigo": sget(res.Body, "codigo")}, admin)
+	if chk.Status != 200 || sget(chk.Body, "status") != "PRESENTE" {
+		t.Fatalf("checkin: %d %s", chk.Status, chk.Text)
+	}
+	det := call(t, srv.URL, "/api/classes/"+sget(a1.Body, "id"), "GET", nil, admin)
+	reservas, _ := det.Body["reservas"].([]any)
+	if len(reservas) != 1 {
+		t.Fatalf("detalhe deveria listar 1 reserva: %s", det.Text)
+	}
+	// Segunda aula com capacidade 1 → lista de espera e promoção ao cancelar.
+	a2 := call(t, srv.URL, "/api/classes", "POST", Obj{"nome": "Espera", "inicio": "2027-01-11T19:00", "capacidade": 1}, admin)
+	call(t, srv.URL, "/api/me/classes/"+sget(a2.Body, "id")+"/inscrever", "POST", Obj{}, tok)
+	call(t, srv.URL, "/api/persons", "POST", Obj{"nome": "Aluno Espera", "matricula": "ES1", "senha": "aluno123", "tipo": "ALUNO", "validadeFim": "2027-12-31"}, admin)
+	lg2 := call(t, srv.URL, "/api/auth/login", "POST", Obj{"login": "ES1", "senha": "aluno123"}, "")
+	r2 := call(t, srv.URL, "/api/me/classes/"+sget(a2.Body, "id")+"/inscrever", "POST", Obj{}, sget(lg2.Body, "token"))
+	if sget(r2.Body, "status") != "ESPERA" {
+		t.Fatalf("esperava ESPERA: %s", r2.Text)
+	}
+	cancel := call(t, srv.URL, "/api/me/classes/"+sget(a2.Body, "id")+"/inscricao", "DELETE", nil, tok)
+	if cancel.Status != 200 {
+		t.Fatalf("cancelar: %d %s", cancel.Status, cancel.Text)
+	}
+	det2 := call(t, srv.URL, "/api/classes/"+sget(a2.Body, "id"), "GET", nil, admin)
+	reservas2, _ := det2.Body["reservas"].([]any)
+	promovido := false
+	for _, rv := range reservas2 {
+		m, _ := rv.(map[string]any)
+		if m != nil && sget(Obj(m), "status") == "RESERVADO" && sget(Obj(m), "personId") != sget(Obj(nil), "x") {
+			promovido = true
+		}
+	}
+	if !promovido {
+		t.Fatalf("espera deveria ter sido promovida a RESERVADO: %s", det2.Text)
+	}
+}
+
+func TestHistoricoDoAluno(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	p := call(t, srv.URL, "/api/persons", "POST", Obj{"nome": "Hist", "matricula": "HIST1", "senha": "h1", "objetivo": "Hipertrofia", "peso": "80,5"}, admin)
+	id := sget(p.Body, "id")
+	call(t, srv.URL, "/api/identification", "POST", Obj{"device_id": "dev_fit4_01", "person_id": id, "metodo": "CARTAO", "score": 0.9}, admin)
+	h := call(t, srv.URL, "/api/persons/"+id+"/historico", "GET", nil, admin)
+	if h.Status != 200 {
+		t.Fatalf("historico: %d %s", h.Status, h.Text)
+	}
+	ficha, _ := h.Body["ficha"].(map[string]any)
+	if sget(Obj(ficha), "objetivo") != "Hipertrofia" {
+		t.Fatalf("ficha sem objetivo: %s", h.Text)
+	}
+	resumo, _ := h.Body["resumo"].(map[string]any)
+	if sget(Obj(resumo), "totalAcessos") != "1" {
+		t.Fatalf("resumo deveria ter 1 acesso: %s", h.Text)
+	}
+	tl, _ := h.Body["timeline"].([]any)
+	if len(tl) == 0 {
+		t.Fatal("timeline vazia")
+	}
+}

@@ -244,6 +244,11 @@ func (a *App) criarPessoa(b Obj, por string) (*Person, error) {
 }
 
 func (a *App) handlePersonRoutes(w http.ResponseWriter, r *http.Request, user *userCtx, method, path string) (bool, error) {
+	if method == "GET" {
+		if handled, err := a.handlePersonHistorico(w, r, user, path); handled || err != nil {
+			return handled, err
+		}
+	}
 	// Lista e criação.
 	if path == "/api/persons" && method == "GET" {
 		all := make([]*Person, 0, len(a.st.Persons))
