@@ -8,9 +8,23 @@ Leia `docs/HANDOFF-WINDOWS.md` antes de implementar qualquer coisa.
 
 - Node.js >= 22 (obrigatório: `node:sqlite` nativo), **sem dependências externas**.
 - API: `node:http` puro, persistência em **SQLite** (`data/painel.db`), autenticação própria (scrypt + HMAC).
-- Front: HTML/CSS/JS único em `front/index.html` + `front/qr.js`, PWA.
+- Front: HTML/CSS/JS único em `front/index.html` + `front/qr.js`, PWA (também embutido no binário Go).
 - Edge: serviço local que fala com o hardware (`edge-catraca/`).
 - Testes: `node --test` (nativo).
+
+### Porte para Go (Win7 x64 + Linux) — em andamento
+
+- `cmd/tg` + `internal/app`: mesma API HTTP, mesmo `painel.db`, PWA embutido
+  (`front/embed.go`). Estado e matriz de paridade em `docs/PORTE-GO.md`.
+- Precisa compilar com **Go 1.20** (`GOTOOLCHAIN=go1.20.14`) para rodar em Win7;
+  builds modernos usam o Go atual. Não atualizar dependências sem revalidar 1.20.
+- O servidor Node segue como principal até a paridade total; toda rota portada
+  deve manter o mesmo status/JSON do Node (e vice-versa).
+
+```bash
+GOTOOLCHAIN=go1.20.14 go test ./internal/...   # testes do port Go
+scripts/build-go.sh                            # binários Win7/Win/Linux em dist/go/
+```
 
 ## Comandos
 
@@ -53,6 +67,7 @@ scripts\iniciar-painel.cmd
 | Contratos SDK Topdata | `docs/SDK-*.md` |
 | Backlog do handoff | `docs/HANDOFF-WINDOWS.md` |
 | Ordem de execução | `docs/PROXIMOS-PASSOS.md` |
+| Porte Go (Win7+/Linux) | `cmd/tg/`, `internal/app/`, `docs/PORTE-GO.md` |
 
 ## Convenções
 

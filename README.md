@@ -86,6 +86,17 @@ node edge-catraca/src/edge.js   # edge em http://localhost:3002
 # abrir http://localhost:3001 (o PWA é servido pela API)
 ```
 
+### Binário Go (Win7 SP1 x64 em diante + Linux)
+
+Em andamento, para os PCs antigos que não rodam Node 22: mesmo `painel.db`,
+mesmas APIs nas rotas portadas e PWA embutido. Matriz de paridade e build em
+[`docs/PORTE-GO.md`](docs/PORTE-GO.md).
+
+```bash
+scripts/build-go.sh                            # gera dist/go/ (Win7, Win moderno, Linux)
+DATA_DIR=/tmp/tg-data API_PORT=3101 ./dist/go/tg-treinutrix-linux-amd64
+```
+
 Primeiro acesso: `admin` / `admin123` (defina `SEED_ADMIN_PASSWORD` antes de
 subir em produção). O primeiro boot cria `data/painel.db`; reinícios preservam
 cadastros, senhas, regras e eventos. Se perder a senha do administrador:
