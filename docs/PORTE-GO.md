@@ -32,10 +32,10 @@ O servidor Go (`cmd/tg` + `internal/app`) já sobe, serve o PWA embutido
 | Aulas | `/api/classes` CRUD, reserva do aluno, lista de espera, check-in, `/api/me/classes` | ✅ |
 | Ficha do aluno | `/api/persons/:id/historico` (ficha, timeline, resumo, pesos, cobranças, reservas) | ✅ |
 | Relatórios | `/api/relatorios/eventos`, `/financeiro`, `/geral` em JSON/CSV/PDF (gerador PDF mínimo embutido), exports de evento e resultado de sorteio em CSV/PDF | ✅ |
-| Importação | `/api/persons/import`, `/api/imports` | ⏳ |
-| Facial | `/api/facial/users`, `/api/facial/unknown` | ⏳ |
-| Descoberta | `/api/devices/discover` | ⏳ |
-| Retenção | limpeza automática (LGPD) | ⏳ |
+| Importação | `/api/persons/import`, `/api/imports`, `/api/imports/:id`, relatório CSV | ⏳ |
+| Facial | `/api/facial/users` (cadastro feito no leitor), `/api/facial/unknown` (+ foto), `/api/me/eventos` (inscrever/cancelar do aluno) | ✅ |
+| Descoberta | `/api/devices/discover` (varredura /24 privada), `/api/devices/:id/diagnostics`, `/api/devices/:id/restart` (bridge) | ✅ |
+| Retenção | limpeza automática LGPD (eventos, externos anonimizados, eventos sociais, fotos, rostos desconhecidos) + scheduler | ✅ |
 | Edge | reescrita do edge em Go (`serve` + `edge` no mesmo binário) | ⏳ (segue Node + bridge C#) |
 
 O servidor **Node continua sendo o principal** até a paridade total; o
@@ -99,8 +99,7 @@ entre reinícios).
 
 ## Próximos passos para completar a paridade
 
-1. Portar módulos de domínio restantes: `imports` (pessoas em lote), `facial`,
-   `discovery.js` e `retention.js` (limpeza automática LGPD).
+1. Portar `imports` (pessoas em lote: `/api/persons/import`, `/api/imports*`).
 2. Portar as rotas correspondentes em `internal/app` (mesmos handlers/validações).
 3. Criar suíte de contrato black-box (mesmas requisições contra Node e Go) e
    rodar nas duas implementações até 100% das rotas.

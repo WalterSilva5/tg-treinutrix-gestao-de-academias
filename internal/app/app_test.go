@@ -21,11 +21,15 @@ func testConfig(t *testing.T) Config {
 		DataFile:          filepath.Join(dir, "data", "state.json"),
 		EventsFile:        filepath.Join(dir, "data", "events.jsonl"),
 		PhotoDir:          filepath.Join(dir, "data", "photos"),
+		UnknownDir:        filepath.Join(dir, "data", "unknown"),
 		BackupDir:         filepath.Join(dir, "backups"),
 		BackupKeep:        7,
 		MaxBody:           2 << 20,
 		EventMax:          50000,
 		MinScore:          0.7,
+		RetEventsDays:     365,
+		RetExternalDays:   365,
+		RetUnknownDays:    30,
 		EdgeURL:           "http://127.0.0.1:1",
 		NotifyInterval:    time.Hour,
 		LoginMaxFails:     5,
@@ -740,5 +744,104 @@ func TestRelatoriosJSONCSVPDF(t *testing.T) {
 	ev := call(t, srv.URL, "/api/relatorios/eventos", "GET", nil, admin)
 	if ev.Status != 200 || ev.Body["total"] == nil {
 		t.Fatalf("relatorio eventos: %d %s", ev.Status, ev.Text)
+	}
+}
+
+// ---------- facial / eventos do aluno / retenção / descoberta ----------
+
+const jpegB64Test = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPDc0NDL/wAALCAABAAEBAREA/8QAFAABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmgA//9k="
+
+func TestFacialUsersUnknownEInscricaoAluno(t *testing.T) {
+	_, srv, _ := newTestServer(t)
+	admin := loginAdmin(t, srv.URL)
+	f := call(t, srv.URL, "/api/facial/users", "POST", Obj{"enrollid": 55555, "name": "Rosto Leitor"}, admin)
+	if f.Status != 201 || sget(f.Body, "matricula") == "" {
+		t.Fatalf("facial/users: %d %s", f.Status, f.Text)
+	}
+	f2 := call(t, srv.URL, "/api/facial/users", "POST", Obj{"enrollid": 55555, "name": "Outro"}, admin)
+	if f2.Status != 200 || f2.Body["existente"] != true {
+		t.Fatalf("facial/users existente: %d %s", f2.Status, f2.Text)
+	}
+	unk := call(t, srv.URL, "/api/facial/unknown", "POST", Obj{"image": jpegB64Test, "device_id": "dev_fit4_01"}, admin)
+	if unk.Status != 201 || sget(unk.Body, "id") == "" {
+		t.Fatalf("facial/unknown: %d %s", unk.Status, unk.Text)
+	}
+	lista := call(t, srv.URL, "/api/facial/unknown", "GET", nil, admin)
+	if lista.Status != 200 || len(lista.Arr) != 1 {
+		t.Fatalf("listar unknown: %d %s", lista.Status, lista.Text)
+	}
+	foto := call(t, srv.URL, "/api/facial/unknown/"+sget(unk.Body, "id")+"/photo", "GET", nil, admin)
+	if foto.Status != 200 || len(foto.Text) == 0 {
+		t.Fatalf("foto unknown: %d", foto.Status)
+	}
+	notifs := call(t, srv.URL, "/api/notifications", "GET", nil, admin)
+	achou := false
+	for _, n := range notifs.Arr {
+		if sget(n, "tipo") == "SEGURANCA" {
+			achou = true
+		}
+	}
+	if !achou {
+		t.Fatal("deveria notificar rosto desconhecido")
+	}
+
+	// Evento + aluno inscreve/cancela.
+	ev := call(t, srv.URL, "/api/eventos", "POST", Obj{"nome": "Aula Aberta", "inicio": "2027-02-01T10:00", "fim": "2027-02-01T12:00"}, admin)
+	if ev.Status != 201 {
+		t.Fatalf("evento: %d %s", ev.Status, ev.Text)
+	}
+	call(t, srv.URL, "/api/persons", "POST", Obj{"nome": "Aluna Me", "matricula": "ME1", "senha": "me1", "tipo": "ALUNO"}, admin)
+	lg := call(t, srv.URL, "/api/auth/login", "POST", Obj{"login": "ME1", "senha": "me1"}, "")
+	tok := sget(lg.Body, "token")
+	meus := call(t, srv.URL, "/api/me/eventos", "GET", nil, tok)
+	if meus.Status != 200 || len(meus.Arr) != 1 {
+		t.Fatalf("me/eventos: %d %s", meus.Status, meus.Text)
+	}
+	ins := call(t, srv.URL, "/api/me/eventos/"+sget(ev.Body, "id")+"/inscrever", "POST", Obj{}, tok)
+	if ins.Status != 201 || sget(ins.Body, "status") != "INSCRITO" {
+		t.Fatalf("inscrever: %d %s", ins.Status, ins.Text)
+	}
+	canc := call(t, srv.URL, "/api/me/eventos/"+sget(ev.Body, "id")+"/inscricao", "DELETE", nil, tok)
+	if canc.Status != 200 {
+		t.Fatalf("cancelar inscrição: %d %s", canc.Status, canc.Text)
+	}
+}
+
+func TestRetencaoRemoveEventosAntigos(t *testing.T) {
+	a := loginAppForUnit(t)
+	a.mu.Lock()
+	a.events = append(a.events, Obj{"id": "evt_velho", "timestamp": "2020-01-01T00:00:00.000Z", "decisao": "ALLOW"})
+	r := a.executarRetencao(time.Now())
+	restou := false
+	for _, e := range a.events {
+		if sget(e, "id") == "evt_velho" {
+			restou = true
+		}
+	}
+	a.mu.Unlock()
+	if r.EventosRemovidos < 1 || restou {
+		t.Fatalf("evento antigo deveria ser removido: removidos=%d restou=%v", r.EventosRemovidos, restou)
+	}
+}
+
+func TestDescobertaValidacaoDeRede(t *testing.T) {
+	if !ipValido("192.168.0.10") || ipValido("999.1.1.1") {
+		t.Fatal("ipValido")
+	}
+	if !ipPrivado("192.168.0.10") || ipPrivado("8.8.8.8") {
+		t.Fatal("ipPrivado")
+	}
+	if normalizarSubnet("192.168.0.10") != "192.168.0.0/24" || normalizarSubnet("192.168.0.") != "192.168.0.0/24" {
+		t.Fatal("normalizarSubnet")
+	}
+	if normalizarSubnet("8.8.8.0/24") == "" {
+		// sintaxe válida; a recusa de faixa pública acontece em hostsDaSubnet
+	}
+	hosts, err := hostsDaSubnet("192.168.0.0/24")
+	if err != nil || len(hosts) != 254 || hosts[0] != "192.168.0.1" || hosts[253] != "192.168.0.254" {
+		t.Fatalf("hostsDaSubnet: %v %v", err, len(hosts))
+	}
+	if _, err := hostsDaSubnet("8.8.8.0/24"); err == nil {
+		t.Fatal("faixa pública deveria ser recusada")
 	}
 }

@@ -16,6 +16,7 @@ type Config struct {
 	DataFile            string
 	EventsFile          string
 	PhotoDir            string
+	UnknownDir          string
 	BackupDir           string
 	BackupKeep          int
 	MaxBody             int64
@@ -39,10 +40,12 @@ type Config struct {
 	RetSocialDays       int
 	RetPhotoDays        int
 	RetUnknownDays      int
+	RetIntervalHours    int
 	EdgeTimeoutMs       int
 	PublicMax           int
 	PublicWindow        time.Duration
 	RaffleInterval      time.Duration
+	DiscoverMinMs       int
 	Version             string
 	Commit              string
 }
@@ -109,6 +112,7 @@ func LoadConfig() Config {
 		DataFile:            envStr("DATA_FILE", filepath.Join(dataDir, "state.json")),
 		EventsFile:          envStr("EVENTS_FILE", filepath.Join(dataDir, "events.jsonl")),
 		PhotoDir:            envStr("PHOTO_DIR", filepath.Join(dataDir, "photos")),
+		UnknownDir:          envStr("UNKNOWN_DIR", filepath.Join(filepath.Dir(envStr("DB_FILE", filepath.Join(dataDir, "painel.db"))), "unknown")),
 		BackupDir:           envStr("BACKUP_DIR", filepath.Join(root, "backups")),
 		BackupKeep:          envInt("BACKUP_KEEP", 7),
 		MaxBody:             int64(envInt("MAX_BODY_BYTES", 2*1024*1024)),
@@ -132,10 +136,12 @@ func LoadConfig() Config {
 		RetSocialDays:       envInt("RETENTION_SOCIAL_DAYS", 0),
 		RetPhotoDays:        envInt("RETENTION_PHOTO_DAYS", 0),
 		RetUnknownDays:      envInt("RETENTION_UNKNOWN_DAYS", 30),
+		RetIntervalHours:    envInt("RETENTION_INTERVAL_HOURS", 24),
 		EdgeTimeoutMs:       envInt("EDGE_TIMEOUT_MS", 1500),
 		PublicMax:           envInt("PUBLIC_MAX_HITS", 20),
 		PublicWindow:        time.Duration(envInt("PUBLIC_WINDOW_MS", 10*60*1000)) * time.Millisecond,
 		RaffleInterval:      time.Duration(envInt("RAFFLE_INTERVAL_MS", 60000)) * time.Millisecond,
+		DiscoverMinMs:       envInt("DISCOVER_MIN_MS", 5000),
 		Version:             envStr("APP_VERSION", "0.1.0"),
 		Commit:              os.Getenv("GIT_COMMIT"),
 	}

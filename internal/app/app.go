@@ -25,18 +25,20 @@ type rateEntry struct {
 }
 
 type App struct {
-	mu             sync.Mutex
-	cfg            Config
-	st             *State
-	events         []Obj
-	db             *sql.DB
-	seq            int64
-	startedAt      time.Time
-	loginAttempts  map[string]*rateEntry
-	publicAttempts map[string]*rateEntry
-	limits         map[string]*rateEntry
-	stopCh         chan struct{}
-	edgeOnline     bool // cache informativo (não usado para decisão)
+	mu              sync.Mutex
+	cfg             Config
+	st              *State
+	events          []Obj
+	db              *sql.DB
+	seq             int64
+	startedAt       time.Time
+	loginAttempts   map[string]*rateEntry
+	publicAttempts  map[string]*rateEntry
+	limits          map[string]*rateEntry
+	stopCh          chan struct{}
+	varrendo        bool
+	ultimaVarredura time.Time
+	edgeOnline      bool // cache informativo (não usado para decisão)
 }
 
 // New abre o banco, carrega o estado (ou migra JSON legado / cria seed) e
@@ -138,6 +140,23 @@ func (a *App) startSchedulers() {
 					a.mu.Lock()
 					a.evaluateNotifications(time.Now())
 					_ = a.saveState()
+					a.mu.Unlock()
+				}
+			}
+		}()
+	}
+	// Retenção LGPD (limpeza de eventos antigos, externos, fotos, rostos).
+	if a.cfg.RetIntervalHours > 0 {
+		go func() {
+			t := time.NewTicker(time.Duration(a.cfg.RetIntervalHours) * time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-a.stopCh:
+					return
+				case <-t.C:
+					a.mu.Lock()
+					a.executarRetencao(time.Now())
 					a.mu.Unlock()
 				}
 			}
